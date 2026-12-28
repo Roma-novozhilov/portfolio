@@ -9,9 +9,9 @@
   <link rel="icon" href="assets/rn.svg" type="image/svg+xml">
   <link rel="preload" href="assets/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="portfolio.css">
+  <link rel="stylesheet" href="portfolio.css?v=2">
   <script defer src="portfolio.js"></script>
-  <script defer src="sculpture.js"></script>
+  <script defer src="sculpture.js?v=2"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
@@ -57,7 +57,7 @@
         </div>
         <div class="artwork" aria-hidden="true">
           <img class="poster" alt="" src="assets/loop-1.webp" fetchpriority="high" width="1280" height="1280">
-          <canvas id="knot" width="800" height="800"></canvas>
+          <canvas id="knot" width="1" height="1"></canvas>
         </div>
         <div class="hero-base">
           <div class="socials">
@@ -65,7 +65,7 @@
             <a href="https://github.com/Roma-novozhilov" target="_blank" rel="noopener"><svg class="icon" aria-hidden="true"><use href="#github"/></svg>GitHub</a>
           </div>
           <div class="art-controls" role="group" aria-label="Управление 3D-композицией" hidden>
-            <button class="playback" aria-label="Остановить анимацию"><i></i></button>
+            <button class="playback paused" aria-label="Запустить анимацию"><i></i></button>
             <span class="number" aria-live="polite" aria-atomic="true">01</span><span class="meter"><i></i></span><span class="total">03</span>
             <button class="round prev" aria-label="Предыдущая форма"><svg class="icon left" aria-hidden="true"><use href="#arrow"/></svg></button>
             <button class="round next" aria-label="Следующая форма"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>

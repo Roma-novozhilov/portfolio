@@ -183,7 +183,7 @@ nav a[aria-current]::after { scale: 1 1; transform-origin: left; }
 .status span::before {
   display: block;
   content: "";
-  animation: pulse 3s ease-out infinite;
+  animation: pulse 1.6s ease-out both;
 }
 @keyframes pulse { 0% { opacity: .65; } 65%,100% { scale: 2.8; opacity: 0; } }
 h1 {
@@ -228,6 +228,7 @@ h1 i {
   isolation: isolate;
   user-select: none;
   touch-action: pan-y;
+  cursor: grab;
 }
 .artwork::before, .artwork::after {
   content: "";
@@ -243,7 +244,13 @@ h1 i {
   filter: blur(18px);
 }
 .artwork > * { width: 100%; height: 100%; position: absolute; inset: 0; pointer-events: none; }
-.artwork.interactive { cursor: grab; }
+.artwork:not(.interactive) canvas { visibility: hidden; }
+.artwork > * { transition: transform .55s var(--ease); }
+.artwork.grabbing > * { transition: none; }
+.artwork .poster { rotate: var(--angle, 0deg); }
+.lite #hero *, .lite #hero *::before, .lite .nav-bar { animation: none; transition: none; }
+.lite .artwork::after { filter: none; }
+.lite #header { backdrop-filter: none; }
 .artwork.grabbing { cursor: grabbing; }
 .interactive .poster { visibility: hidden; }
 .hero-base {

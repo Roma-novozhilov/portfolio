@@ -145,7 +145,7 @@ function programFor(gl) {
 }
 
 function createGrid(gl, program) {
-  const rows = 320, columns = 100;
+  const rows = 240, columns = 80;
   const vertices = new Float32Array((rows+1)*(columns+1)*2);
   const indices = new Uint16Array(rows*columns*6);
   let i = 0;
@@ -170,9 +170,19 @@ function createGrid(gl, program) {
   return indices.length;
 }
 
-function renderer(canvas) {
-  const gl = canvas.getContext('webgl2',{alpha:true,antialias:true});
+function acceleratedContext(canvas) {
+  const gl = canvas.getContext('webgl2',{
+    alpha:true, antialias:true, failIfMajorPerformanceCaveat:true
+  });
   if (!gl) return null;
+  // Some software backends still allow context creation with the caveat flag.
+  const debug = gl.getExtension('WEBGL_debug_renderer_info');
+  const device = gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+  if (/SwiftShader|llvmpipe|softpipe|software|Microsoft Basic Render|WARP/i.test(device)) return null;
+  return gl;
+}
+
+function renderer(canvas,gl) {
   const program = programFor(gl);
   gl.useProgram(program);
   gl.enable(gl.DEPTH_TEST);
@@ -206,63 +216,119 @@ function kineticArt() {
     [.15,-.16,.52,.448],
     [-.30,-.45,.73,.461]
   ];
-  let draw;
-  let frame = 0, last = 0, time = 3;
+  // Check acceleration on a 1×1 canvas. The poster matches the first pose,
+  // so shader compilation and full-size buffers can wait for interaction.
+  let gl, draw;
+  let frame = 0, last = 0, nextDraw = 0, time = 3;
   let target = 0, current = 0, previous = 0, progress = 1;
-  let paused = motion.matches, visible = false;
+  let playing = false, visible = false;
   let drag = null, yaw = 0, pitch = 0, spinX = 0, spinY = 0;
-  let pointerX = 0, pointerY = 0, tiltX = 0, tiltY = 0;
 
   function schedule() {
-    if (frame || !draw || !visible || document.hidden) return;
-    frame = requestAnimationFrame(tick);
+    if (!frame && draw && visible && !document.hidden) frame = requestAnimationFrame(tick);
   }
 
   function tick(now) {
     frame = 0;
-    if (!visible || !draw) return;
+    if (!visible || !draw || document.hidden) return;
+
+    // Respect the same speed on 60, 120 and 165 Hz displays. Only gestures
+    // and short transitions need the higher frame budget.
+    const moving = Math.abs(spinX) + Math.abs(spinY) > .01;
+    const active = drag || moving || target !== current || progress < 1;
+    const interval = 1000 / (active ? 60 : 30);
+    if (now < nextDraw - .5) {
+      schedule();
+      return;
+    }
+    nextDraw = (now - nextDraw >= interval ? now : nextDraw) + interval;
     const dt = Math.min((now-last)*.001,.05);
     last = now;
     if (progress === 1 && target !== current) {
       previous = current;
       current = target;
-      progress = paused ? 1 : 0;
+      progress = motion.matches ? 1 : 0;
     }
-    progress = paused ? 1 : Math.min(1,progress + dt/.96);
+    progress = Math.min(1,progress + dt/.96);
     const fraction = progress*progress*(3-2*progress);
-    if (!paused && !drag) {
-      time += dt;
+    if (playing && !drag) time += dt;
+    if (moving && !drag) {
       const damping = Math.exp(-dt*4);
       spinY *= damping;
       spinX *= damping;
       yaw += spinY*dt;
       pitch += spinX*dt;
-      const follow = 1-Math.exp(-dt*5);
-      tiltX += (pointerX-tiltX)*follow;
-      tiltY += (pointerY-tiltY)*follow;
     }
     const elapsed = time-3;
-    const scroll = motion.matches || paused ? 0 : scrollY/innerHeight;
     const [x,y,z,size] = poses[previous].map((value,i)=>value+(poses[current][i]-value)*fraction);
     const turn = Math.sin(fraction*Math.PI);
     draw(current,time,
-      x + pitch + tiltY + .28*Math.sin(elapsed*.41) + scroll*.75,
-      y + yaw + tiltX + .33*Math.sin(elapsed*.29) + turn*1.25,
-      z + .24*Math.sin(elapsed*.24) - scroll*.55,
+      x + pitch + .28*Math.sin(elapsed*.41),
+      y + yaw + .33*Math.sin(elapsed*.29) + turn*1.25,
+      z + .24*Math.sin(elapsed*.24),
       size*(1-.14*turn),previous,fraction);
-    artwork.classList.add('interactive');
-    if (!paused && (!drag || progress !== 1)) schedule();
+    if (!artwork.classList.contains('interactive')) artwork.classList.add('interactive');
+    if (target !== current || progress < 1 || (!drag && (playing || moving))) schedule();
   }
 
   function resize() {
+    if (!draw) return;
     const width = artwork.offsetWidth;
-    const pixels = Math.min(1550,Math.round(width*Math.min(2,Math.max(1.35,devicePixelRatio))));
+    const pixels = Math.min(1200,Math.round(width*Math.min(2,Math.max(1.25,devicePixelRatio))));
     if (!pixels || pixels === canvas.width) return;
     canvas.width = canvas.height = pixels;
     schedule();
   }
 
+  function updateActivity() {
+    const inView = visible && !document.hidden;
+
+    if (!inView || !draw) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      return;
+    }
+    // A resize while off screen can leave an empty drawing buffer.
+    schedule();
+  }
+
+  function showPoster() {
+    gl = null;
+    draw = null;
+    playing = false;
+    playback.hidden = true;
+    artwork.classList.remove('interactive');
+    document.documentElement.classList.add('lite');
+    poster.src = 'assets/loop-'+(target+1)+'.webp';
+    updateActivity();
+  }
+
+  function checkAcceleration() {
+    gl = acceleratedContext(canvas);
+    if (!gl) {
+      showPoster();
+      return;
+    }
+    document.documentElement.classList.remove('lite');
+    playback.hidden = false;
+    setPlaying(false);
+  }
+
+  function init() {
+    if (draw || !gl) return;
+    try {
+      draw = renderer(canvas,gl);
+    } catch (error) {
+      console.warn('3D:',error);
+      showPoster();
+      return;
+    }
+    resize();
+    schedule();
+  }
+
   function change(direction) {
+    init();
     target = (target+direction+poses.length)%poses.length;
     controls.querySelector('.number').textContent = String(target+1).padStart(2,'0');
     controls.querySelector('.meter i').style.transform = 'translateX('+target*100+'%)';
@@ -270,65 +336,68 @@ function kineticArt() {
     schedule();
   }
 
-  function setPaused(value) {
-    paused = value;
+  function setPlaying(value) {
+    if (value) {
+      init();
+      if (!draw) return;
+    }
+    playing = value;
     spinX = spinY = 0;
-    playback.classList.toggle('paused',paused);
-    playback.setAttribute('aria-label',paused ? 'Запустить анимацию' : 'Остановить анимацию');
-    schedule();
-  }
-
-  function init() {
-    try {
-      draw = renderer(canvas);
-    } catch (error) {
-      console.warn('3D:',error);
-      draw = null;
-    }
-    playback.hidden = !draw;
-    if (!draw) {
-      artwork.classList.remove('interactive');
-      poster.src = 'assets/loop-'+(target+1)+'.webp';
-      return;
-    }
-    resize();
-    setPaused(paused);
+    playback.classList.toggle('paused',!playing);
+    playback.setAttribute('aria-label',playing ? 'Остановить анимацию' : 'Запустить анимацию');
+    updateActivity();
   }
 
   controls.hidden = false;
   controls.querySelector('.prev').addEventListener('click',()=>change(-1));
   controls.querySelector('.next').addEventListener('click',()=>change(1));
-  playback.addEventListener('click',()=>setPaused(!paused));
-  motion.addEventListener('change',()=>setPaused(motion.matches));
+  playback.addEventListener('click',()=>setPlaying(!playing));
+  motion.addEventListener('change',()=>setPlaying(false));
   canvas.addEventListener('webglcontextlost',event=>{
     event.preventDefault();
-    draw = null;
-    playback.hidden = true;
-    artwork.classList.remove('interactive');
-    poster.src = 'assets/loop-'+(target+1)+'.webp';
+    showPoster();
   });
-  canvas.addEventListener('webglcontextrestored',init);
+  canvas.addEventListener('webglcontextrestored',()=>{
+    current = target;
+    progress = 1;
+    checkAcceleration();
+  });
+  checkAcceleration();
   new IntersectionObserver(([entry])=>{
     visible = entry.isIntersecting;
-    schedule();
+    updateActivity();
   }).observe(artwork);
   new ResizeObserver(resize).observe(artwork);
-  document.addEventListener('visibilitychange',schedule);
-  document.addEventListener('pointermove',event=>{
-    if (event.pointerType !== 'mouse' || !visible || drag) return;
-    pointerX = (event.clientX/innerWidth-.5)*.45;
-    pointerY = (event.clientY/innerHeight-.5)*.46;
-  });
+  document.addEventListener('visibilitychange',updateActivity);
+
+  // Pointer parallax moves the existing image as a single composited layer.
+  // Hovering does not run the shaders or keep a render loop alive.
+  function tilt(x, y) {
+    const transform = x || y
+      ? 'perspective(1100px) rotateX('+(-y*18)+'deg) rotateY('+(x*18)+'deg) rotateZ('+(x*7)+'deg)'
+      : '';
+    canvas.style.transform = poster.style.transform = transform;
+  }
+
   artwork.addEventListener('pointerdown', event=>{
-    if (!draw || !event.isPrimary || event.button !== 0) return;
+    if (!event.isPrimary || event.button !== 0) return;
     artwork.setPointerCapture(event.pointerId);
     artwork.classList.add('grabbing');
     drag = event;
     spinX = spinY = 0;
   });
   artwork.addEventListener('pointermove', event=>{
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    const radians = Math.PI*1.6/artwork.offsetWidth;
+    if (!event.isPrimary) return;
+    const width = artwork.offsetWidth;
+    if (!drag) {
+      if (gl && !motion.matches && event.pointerType === 'mouse') {
+        tilt(event.offsetX/width-.5,event.offsetY/width-.5);
+      }
+      return;
+    }
+    if (drag.pointerId !== event.pointerId) return;
+    init();
+    const radians = Math.PI*1.6/width;
     const dx = (event.clientX-drag.clientX)*radians;
     const dy = (event.clientY-drag.clientY)*radians;
     yaw += dx;
@@ -337,15 +406,17 @@ function kineticArt() {
     spinY = Math.max(-4,Math.min(4,dx*rate));
     spinX = Math.max(-4,Math.min(4,dy*rate));
     drag = event;
+    if (!draw) artwork.style.setProperty('--angle',yaw+'rad');
     schedule();
   });
+  artwork.addEventListener('pointerleave',()=>tilt(0,0));
   artwork.addEventListener('lostpointercapture',event=>{
-    if (drag && event.timeStamp-drag.timeStamp > 80) spinX = spinY = 0;
+    if (motion.matches || (drag && event.timeStamp-drag.timeStamp > 80)) spinX = spinY = 0;
     drag = null;
     artwork.classList.remove('grabbing');
+    tilt(0,0);
     schedule();
   });
-  init();
 }
 
 kineticArt();
